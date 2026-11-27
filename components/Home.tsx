@@ -2,6 +2,7 @@
 
 import { FolderOpen, Plus, TriangleAlert, X } from "lucide-react";
 import type { RecentRoot } from "@/lib/types";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface Props {
   recent: RecentRoot[];
@@ -29,6 +30,7 @@ export function Home({ recent, current, busy, onEnter, onForget, onAdd }: Props)
           "radial-gradient(900px 420px at 15% -10%, color-mix(in oklab, var(--accent) 16%, transparent), transparent 60%), radial-gradient(700px 380px at 95% 0%, rgba(14,165,233,.12), transparent 60%)",
       }}
     >
+      <ThemeToggle className="fixed top-5 right-6 z-10 size-9" />
       <div className="mx-auto max-w-5xl px-7 py-16 sm:py-20">
         <h1 className="mb-2 bg-gradient-to-br from-fg via-fg to-accent bg-clip-text text-4xl font-extrabold tracking-tight text-transparent sm:text-5xl">
           Mis carpetas

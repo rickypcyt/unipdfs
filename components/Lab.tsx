@@ -4,13 +4,18 @@ import { marked } from "marked";
 import {
   ArrowLeft,
   ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  CircleDot,
   Download,
   FileText,
+  LoaderCircle,
   Play,
   Plus,
   Printer,
   Repeat,
   Save,
+  TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { safeGet, safePost } from "@/lib/api";
@@ -53,12 +58,12 @@ const btn =
 const btnPrimary =
   "inline-flex h-9 items-center gap-2 rounded-lg border border-accent bg-accent px-3.5 text-[13px] font-semibold whitespace-nowrap text-white shadow-md shadow-accent/30 transition hover:bg-accent-hover disabled:pointer-events-none disabled:opacity-45 dark:text-slate-900";
 
-const PILL: Record<Pill, string> = {
-  "": "text-muted before:bg-slate-400",
-  ok: "text-ok before:bg-emerald-500",
-  warn: "text-warn before:bg-amber-500",
-  err: "text-danger before:bg-rose-500",
-  busy: "text-accent before:animate-[spin_.7s_linear_infinite] before:border-2 before:border-accent/25 before:border-t-accent before:bg-transparent before:size-3",
+const PILL: Record<Pill, { cls: string; Icon: typeof CircleCheck; spin?: boolean }> = {
+  "": { cls: "bg-surface2 text-muted", Icon: CircleDot },
+  ok: { cls: "bg-emerald-500/12 text-ok", Icon: CircleCheck },
+  warn: { cls: "bg-amber-500/14 text-warn", Icon: CircleAlert },
+  err: { cls: "bg-rose-500/12 text-danger", Icon: TriangleAlert },
+  busy: { cls: "bg-accent-soft text-accent", Icon: LoaderCircle, spin: true },
 };
 
 export function Lab({ request, currentPdf, onClose }: Props) {
@@ -243,6 +248,16 @@ export function Lab({ request, currentPdf, onClose }: Props) {
   const target = (!isMd && published) || pdfOf;
   const mdHtml = useMemo(() => (isMd ? (marked.parse(text, { async: false }) as string) : ""), [isMd, text]);
   const lines = text ? text.split("\n").length : 0;
+  const words = useMemo(() => (text.trim() ? text.trim().split(/\s+/).length : 0), [text]);
+  const [caret, setCaret] = useState({ ln: 1, col: 1 });
+  const trackCaret = (el: HTMLTextAreaElement) => {
+    const before = el.value.slice(0, el.selectionStart);
+    const nl = before.lastIndexOf("\n");
+    setCaret({ ln: before.split("\n").length, col: el.selectionStart - nl });
+  };
+  useEffect(() => setCaret({ ln: 1, col: 1 }), [cur]);
+  const pill = PILL[status.k];
+  const num = (n: number) => n.toLocaleString("es");
 
   const toMd = async () => {
     setMenu(false);
@@ -284,7 +299,7 @@ export function Lab({ request, currentPdf, onClose }: Props) {
 
   return (
     <div
-      className="absolute inset-0 z-10 flex animate-[fade-in_.15s_ease-out] flex-col bg-bg"
+      className="absolute inset-0 z-10 flex animate-[fade-in_.15s_ease-out] flex-col bg-bg pb-10"
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); compile(); }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
@@ -364,6 +379,7 @@ export function Lab({ request, currentPdf, onClose }: Props) {
             placeholder="Abre un archivo con la lista de arriba, o crea uno nuevo con +"
             onChange={(e) => onChange(e.target.value)}
             onScroll={onScroll}
+            onSelect={(e) => trackCaret(e.currentTarget)}
             onKeyDown={(e) => {
               if (e.key === "Tab") {
                 e.preventDefault();
@@ -404,24 +420,67 @@ export function Lab({ request, currentPdf, onClose }: Props) {
       </div>
 
       {/* Barra de estado */}
-      <div className="flex h-8 items-center gap-4 border-t border-line bg-panel px-3 text-xs text-muted">
-        <span className={`inline-flex items-center gap-1.5 font-semibold before:size-2 before:rounded-full before:content-[''] ${PILL[status.k]}`}>
-          {status.t}
+      <div
+        data-lab-footer
+        className="fixed inset-x-0 bottom-0 z-40 flex h-10 items-center gap-3 border-t border-line bg-panel/85 px-4 text-xs text-muted shadow-[0_-6px_20px_-12px_rgba(15,23,42,.25)] backdrop-blur-md"
+      >
+        <span
+          title={status.t}
+          className={`inline-flex max-w-[45%] min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${pill.cls}`}
+        >
+          <pill.Icon size={13} className={`shrink-0 ${pill.spin ? "animate-spin" : ""}`} />
+          <span className="truncate">{status.t}</span>
         </span>
-        <label className="inline-flex cursor-pointer items-center gap-1.5 select-none" title="Guarda y compila solo, 2 s después de dejar de escribir">
-          <input
-            type="checkbox"
-            checked={auto}
-            className="accent-[var(--accent)]"
-            onChange={(e) => { setAuto(e.target.checked); writeJson("labAuto", e.target.checked); }}
-          />
-          Compilar automáticamente
-        </label>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={auto}
+          title="Guarda y compila solo, 2 s después de dejar de escribir"
+          onClick={() => { setAuto(!auto); writeJson("labAuto", !auto); }}
+          className="group inline-flex shrink-0 items-center gap-2 rounded-full px-1.5 py-1 font-medium transition hover:text-fg"
+        >
+          <span className={`relative h-4 w-7 rounded-full transition-colors ${auto ? "bg-accent" : "bg-strong"}`}>
+            <span className={`absolute top-0.5 left-0.5 size-3 rounded-full bg-white shadow-sm transition-transform ${auto ? "translate-x-3" : ""}`} />
+          </span>
+          Auto-compilar
+        </button>
+
         <span className="flex-1" />
-        {cur && <span>{lines.toLocaleString("es")} líneas · {text.length.toLocaleString("es")} caracteres</span>}
-        <span className="hidden md:inline">Ctrl+S guardar · Ctrl+Enter compilar</span>
+
+        {cur && (
+          <span className="hidden items-center gap-3 font-mono text-[11px] tabular-nums sm:inline-flex">
+            <span title="Posición del cursor">Ln {num(caret.ln)}, Col {num(caret.col)}</span>
+            <span className="h-3.5 w-px bg-line" />
+            <span title={`${num(lines)} líneas · ${num(words)} palabras · ${num(text.length)} caracteres`}>
+              {num(lines)} líneas
+              <span className="hidden lg:inline"> · {num(words)} palabras</span> · {num(text.length)} car.
+            </span>
+          </span>
+        )}
+
+        <span className="hidden items-center gap-3 border-l border-line pl-3 xl:inline-flex">
+          <Shortcut keys={["Ctrl", "S"]} label="Guardar" />
+          <Shortcut keys={["Ctrl", "↵"]} label="Compilar" />
+        </span>
       </div>
     </div>
+  );
+}
+
+function Shortcut({ keys, label }: { keys: string[]; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      {keys.map((k) => (
+        <kbd
+          key={k}
+          className="min-w-5 rounded border border-b-2 border-line bg-surface2 px-1 py-px text-center font-mono text-[10px] leading-4 text-fg/80"
+        >
+          {k}
+        </kbd>
+      ))}
+      <span className="ml-0.5">{label}</span>
+    </span>
   );
 }
 

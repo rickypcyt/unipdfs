@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { attachLatexPdfs, buildTree, countFiles, matches } from "@/lib/tree";
 import type { ExtractStatus, FileEntry, LatexQueue } from "@/lib/types";
 import { FileCard } from "./FileCard";
+import { ThemeToggle } from "./ThemeToggle";
 import { FolderNode, type TreeActions } from "./FolderNode";
 
 interface Props {
@@ -67,6 +68,7 @@ export function Sidebar(p: Props) {
           >
             <HomeIcon size={13} /> Inicio
           </button>
+          <ThemeToggle />
         </div>
         <p className="mt-1 truncate text-xs text-muted [direction:rtl] text-left" title={p.root}>
           {p.root || "Sin carpeta"}
