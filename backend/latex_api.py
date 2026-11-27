@@ -479,6 +479,31 @@ def _split_slides(lines):
     return blocks
 
 
+def _short_title(text, limit=80):
+    """Versión en texto plano y corta de un título (índice y marcadores del PDF)."""
+    t = re.sub(r"https?://\S+", "", text)
+    t = re.sub(r"[*`_]", "", t).strip()
+    if len(t) > limit:
+        t = t[:limit].rsplit(" ", 1)[0].rstrip(" ,;:(") + "…"
+    return _esc(t)
+
+
+def _safe_title(text):
+    """Titulo seguro para hyperref: si es largo o lleva una URL, los marcadores del PDF usan la version corta."""
+    text = text.strip()
+    full = _inline(text)
+    if len(text) <= 80 and "http" not in text:
+        return full
+    return r"\texorpdfstring{%s}{%s}" % (full, _short_title(text))
+
+
+def _heading_tex(cmd, text):
+    full = _safe_title(text)
+    if full.startswith(r"\texorpdfstring"):
+        return r"\%s[%s]{%s}" % (cmd, _short_title(text), full)
+    return r"\%s{%s}" % (cmd, full)
+
+
 def _prepare_slides(lines):
     """Limpia la estructura antes de convertir: quita diapositivas vacías e índices y une las series (I), (II)…"""
     kept = []
@@ -631,10 +656,10 @@ def markdown_to_latex(md, base_dir=None):
             out.append(r"\setcounter{section}{%d}" % (numbering[1] - 1))
             counter_set = True
         if cmd == "section*":
-            title_tex = _inline(text.strip())
+            title_tex = _safe_title(text)
             out.extend(["", r"\section*{%s}" % title_tex, r"\addcontentsline{toc}{section}{%s}" % title_tex])
             return
-        out.extend(["", r"\%s{%s}" % (cmd, _inline(text.strip()))])
+        out.extend(["", _heading_tex(cmd, text)])
 
     while i < len(lines):
         ln = lines[i]

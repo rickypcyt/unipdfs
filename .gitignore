@@ -1,10 +1,23 @@
+# Python / backend
 __pycache__/
-_herramientas/
+backend/_herramientas/
+backend/config.json
+backend/*.log
+backend/*.log.err
 *_extraido/
-*.log
 *.aux
 *.xdv
-config.json
 # Datos de ejemplo/personales del autor
 University/
-*.log.err
+
+# Next.js
+/node_modules
+/.next/
+/out/
+/build
+*.tsbuildinfo
+next-env.d.ts
+.env*
+.vercel
+.DS_Store
+npm-debug.log*

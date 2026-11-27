@@ -4,10 +4,10 @@ import logging
 import os
 import re
 import shutil
-import webbrowser
 import config
 import extractor
 import latex_api
+import latex_queue
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -39,7 +39,7 @@ PORT = int(os.environ.get("APUNTES_PORT", "8000"))
 
 def code_version():
     """Marca de la versión del código en disco (para avisar si el servidor está desactualizado)."""
-    return max(int((ROOT / name).stat().st_mtime) for name in ("servidor.py", "latex_api.py", "config.py", "extractor.py", "limpieza.py"))
+    return max(int((ROOT / name).stat().st_mtime) for name in ("servidor.py", "latex_api.py", "latex_queue.py", "config.py", "extractor.py", "limpieza.py"))
 
 
 STARTED_CODE = code_version()
@@ -103,6 +103,60 @@ def static_url(rel_path):
     return "/files/" + "/".join(quote(segment) for segment in rel_path.split("/"))
 
 
+
+# Script compartido por las vistas Texto y Markdown: recuerda en qué página (diapositiva) estás.
+# Avisa a la ventana principal con postMessage y, al abrir con ?page=N, se sitúa en esa página.
+PAGE_JS = r"""<script>
+(function () {
+  var start = parseInt(new URLSearchParams(location.search).get('page'), 10) || 0;
+  var marks = [];
+  function collect() {
+    marks = [].slice.call(document.querySelectorAll('[data-page]'));
+    marks.forEach(function (m) { m._n = parseInt(m.getAttribute('data-page'), 10); });
+  }
+  function go(n) {
+    var t = null;
+    for (var i = 0; i < marks.length; i++) { if (marks[i]._n <= n) t = marks[i]; }
+    if (!t) t = marks[0];
+    if (t) window.scrollTo(0, t.getBoundingClientRect().top + window.scrollY - 16);
+  }
+  function current() {
+    var cur = null;
+    for (var i = 0; i < marks.length; i++) { if (marks[i].getBoundingClientRect().top <= 60) cur = marks[i]; else break; }
+    return cur || marks[0];
+  }
+  var last = 0, ticking = false, user = false;
+  function report() {
+    ticking = false;
+    var c = current();
+    if (c && c._n !== last) { last = c._n; parent.postMessage({ pdf2latexPage: c._n }, location.origin); }
+  }
+  addEventListener('scroll', function () {
+    if (!user) return;
+    if (!ticking) { ticking = true; requestAnimationFrame(report); }
+  }, { passive: true });
+  ['wheel', 'keydown', 'touchstart', 'mousedown'].forEach(function (e) { addEventListener(e, function () { user = true; }, { passive: true }); });
+  function init() {
+    document.querySelectorAll('sub').forEach(function (s) {
+      var m = /^\s*p\.\s*(\d+)/.exec(s.textContent);
+      if (m) s.setAttribute('data-page', m[1]);
+    });
+    collect();
+    if (start) go(start);
+  }
+  init();
+  addEventListener('load', function () { if (start && !user) go(start); });   // las imágenes mueven el diseño
+})();
+</script>"""
+
+
+def _start_page(query):
+    try:
+        return max(int(query.get("page", ["0"])[0]), 0)
+    except ValueError:
+        return 0
+
+
 def build_preview_html(pdf_path, output_dir):
     """Página con el Markdown limpio de la extracción, renderizado y con sus imágenes."""
     try:
@@ -149,6 +203,7 @@ def build_preview_html(pdf_path, output_dir):
   if (window.marked) doc.innerHTML = marked.parse(md);
   else {{ const pre = document.createElement('pre'); pre.style.whiteSpace = 'pre-wrap'; pre.textContent = md; doc.appendChild(pre); }}
 </script>
+{PAGE_JS}
 </body></html>"""
 
 
@@ -170,6 +225,7 @@ a {{ color: #155eef; font-weight: 700; }} code {{ background: #f2f4f7; padding: 
 <p>El mismo contenido está en <a href="{html.escape(md_url, quote=True)}">la vista Markdown</a>.</p>
 <p>Si quieres el .txt, revisa <i>Seguridad de Windows → Protección contra virus → Historial de protección</i>.</p>
 </div></body></html>"""
+    marked_text = re.sub(r"^(=== p\. (\d+))", r'<span data-page="\2"></span>\1', html.escape(text), flags=re.M)
     return f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(pdf_path.stem)} · texto</title>
 <style>
@@ -181,7 +237,8 @@ a {{ color: #155eef; font-weight: 700; }} code {{ background: #f2f4f7; padding: 
         font: 14px/1.6 Consolas, "Cascadia Mono", monospace; }}
 </style></head><body>
 <p class="meta"><a href="{html.escape(raw_url, quote=True)}" download="texto.txt">Descargar texto.txt</a></p>
-<pre>{html.escape(text)}</pre>
+<pre>{marked_text}</pre>
+{PAGE_JS}
 </body></html>"""
 
 
@@ -212,6 +269,14 @@ class Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
+
+    def handle(self):
+        # El navegador puede cortar la conexión (recarga, pestaña cerrada):
+        # no es un error del servidor.
+        try:
+            super().handle()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass
 
     def _json(self, payload, status=200):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -245,7 +310,7 @@ class Handler(SimpleHTTPRequestHandler):
             if target is None or base not in target.parents and target != base:
                 return str(ROOT / "__no_existe__")
             return str(target)
-        return super().translate_path(path)
+        return str(ROOT / "__no_existe__")
 
     def do_GET(self):
         path = urlparse(self.path).path
@@ -269,6 +334,10 @@ class Handler(SimpleHTTPRequestHandler):
                     except OSError:
                         pass
             self._json({"sig": str(base) + "|" + "|".join(sorted(sig))})
+            return
+
+        if path == "/api/roots":
+            self._json({"ok": True, "root": str(config.root() or ""), "recent": config.recent()})
             return
 
         if path == "/api/files":
@@ -337,6 +406,16 @@ class Handler(SimpleHTTPRequestHandler):
                     zf.write(p, p.relative_to(base).as_posix())
             data = buf.getvalue()
             filename = f"{base.name} - PDF LaTeX.zip"
+            if parse_qs(urlparse(self.path).query).get("save", ["0"])[0] == "1":
+                # Se guarda en la carpeta de trabajo (la que elegiste), no en Descargas del navegador
+                target = base / filename
+                try:
+                    target.write_bytes(data)
+                except OSError as exc:
+                    self._json({"ok": False, "error": f"No se pudo guardar el ZIP en {base}: {exc.strerror or exc}"}, 500)
+                    return
+                self._json({"ok": True, "name": filename, "path": str(target), "count": len(found)})
+                return
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
             self.send_header("Content-Length", str(len(data)))
@@ -359,6 +438,10 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path == "/api/extract-status":
             self._json(extractor.status())
+            return
+
+        if path == "/api/latex-queue":
+            self._json(latex_queue.status())
             return
 
         if path == "/api/extract":
@@ -411,8 +494,9 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json({"ok": False, "error": str(exc)}, 400)
             return
 
-        if path in ("/", "/index.html"):
-            self.path = "/index.html"
+        if path == "/":
+            self._json({"ok": True, "service": "apuntes-backend", "note": "Esto es solo la API. La interfaz es la app Next.js (por defecto http://localhost:3100)."})
+            return
         super().do_GET()
 
     def _latex_post(self, path):
@@ -452,6 +536,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path in ("/api/root-set", "/api/root-forget"):
+            try:
+                target = str(self._read_json().get("path", ""))
+                if path == "/api/root-set":
+                    config.set_root(target)
+                    extractor.wake()
+                else:
+                    config.forget(target)
+                self._json({"ok": True, "root": str(config.root() or ""), "recent": config.recent()})
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
+            return
         if path == "/api/pick-folder":
             try:
                 chosen = config.pick_folder()
@@ -469,6 +565,21 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Nombre no válido")
                 (source_root() / name).mkdir(parents=True, exist_ok=True)
                 self._json({"ok": True, "name": name})
+            except Exception as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
+            return
+        if path in ("/api/latex-queue", "/api/latex-queue-cancel", "/api/latex-queue-dismiss"):
+            try:
+                data = self._read_json()
+                if path == "/api/latex-queue-cancel":
+                    latex_queue.cancel()
+                elif path == "/api/latex-queue-dismiss":
+                    latex_queue.dismiss(str(data["path"]) if data.get("path") else None)
+                elif data.get("all"):
+                    latex_queue.enqueue_all(force=bool(data.get("force")), folder=str(data.get("folder", "")))
+                else:
+                    latex_queue.enqueue(data.get("paths") or [], force=bool(data.get("force")))
+                self._json(latex_queue.status())
             except Exception as exc:
                 self._json({"ok": False, "error": str(exc)}, 400)
             return
@@ -518,10 +629,9 @@ class Handler(SimpleHTTPRequestHandler):
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     extractor.start()
-    url = f"http://localhost:{PORT}"
-    print(f"Servidor listo en {url}")
+    latex_queue.start()
+    print(f"Backend listo en http://localhost:{PORT} (solo API). La interfaz es la app Next.js.")
     print("Presiona Ctrl+C para detenerlo.")
-    webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

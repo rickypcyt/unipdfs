@@ -46,21 +46,32 @@ PDF de clase ──► texto.txt ──► texto.md ──► texto.tex ──�
 **Requisitos**
 
 - Python 3.9 o superior (con `tkinter`, que viene incluido en Windows y macOS; en Linux: `sudo apt install python3-tk`).
+- Node.js 20 o superior (para la interfaz Next.js).
 - Conexión a internet **solo la primera vez** (descarga PyMuPDF, Tectonic y los paquetes LaTeX habituales).
 - Un navegador moderno (Edge, Chrome, Firefox).
 
 **Arrancar**
 
-| Sistema | Cómo |
+| Qué quieres | Comando |
 |---|---|
-| Windows | doble clic en `iniciar.bat` |
-| Linux / macOS | `sh iniciar.sh` |
-| A mano | `pip install -r requirements.txt`, `python setup.py` y `python servidor.py` |
+| Desarrollo (recarga en caliente) | `bun run dev` |
+| Uso normal (interfaz compilada) | `bun run start` |
+| Segundo plano en Windows, sin ventanas | doble clic en `scripts/Servidor.bat` (arranca o detiene; abre el navegador) |
 
-La primera vez se ejecuta `setup.py`, que instala **PyMuPDF**, descarga **Tectonic** en `_herramientas/` y precarga los
-paquetes LaTeX más usados. Después se abre `http://localhost:8000`.
+Con `npm run dev` / `npm run start` funciona igual. Una sola orden levanta **el backend Python y la interfaz**, y al
+pararla (Ctrl+C) se cierran los dos. Antes de nada, instala las dependencias de Node una vez: `bun install`.
+
+La primera vez el propio script instala lo que falte en Python: **PyMuPDF**, **Tectonic** (en `backend/_herramientas/`) y los
+paquetes LaTeX más usados (necesita internet). Después la interfaz queda en `http://localhost:3100` y el backend en el puerto 8000.
 
 > Está pensada y probada en **Windows**. En Linux y macOS debería funcionar, pero no se ha probado.
+
+### Cómo está montado
+
+- **Raíz del proyecto = interfaz Next.js** (`app/`, `components/`, `lib/`), con Tailwind y modo oscuro automático.
+- **`backend/` = servidor Python** (solo API y archivos del temario). Next.js reenvía `/api` y `/files` hacia él
+  (`next.config.ts`). Si cambias el puerto del backend, define `APUNTES_BACKEND` (p. ej. `http://127.0.0.1:8001`).
+- `legacy/` guarda la interfaz antigua (HTML/JS sueltos) por si la necesitas; ya no la sirve nadie y puedes borrarla.
 
 ## Cómo se usa
 
@@ -95,7 +106,20 @@ Cada PDF es una **tarjeta**. Mientras la app lo extrae, la tarjeta pone «pendie
 
 Iconos de la tarjeta: **✎** renombrar (se edita en la propia tarjeta), **↻** rehacer la extracción, **📊** contar caracteres.
 
-### 3. Edita y compila el LaTeX
+### 3. Compila el LaTeX (sin abrir el Taller)
+
+El LaTeX se compila **en segundo plano**, sin entrar al Taller, con una cola que va de uno en uno:
+
+- **🔨 en una tarjeta**: compila el LaTeX de ese PDF.
+- **🔨 en una carpeta** (aparece al pasar el ratón): compila todos los PDF de esa carpeta que no estén al día.
+- **🔨 LaTeX** en la cabecera «Asignaturas»: compila todos los que no estén al día.
+- Un panel muestra el progreso (`2/8 · nombre`) y deja **Cancelar** lo que aún no ha empezado. Mientras tanto puedes
+  seguir trabajando; cada tarjeta indica «LaTeX en cola» o «compilando LaTeX».
+- Si uno falla, aparece su motivo resumido con **Ver en el Taller**, **Reintentar** y **Descartar**.
+- Lo que ya está compilado y al día se salta. Para compilar varios a la vez (en vez de uno a uno) arranca el backend con
+  `APUNTES_LATEX_WORKERS=2` (o el número que quieras).
+
+### 3 bis. Edita y compila a mano en el Taller
 
 El botón **LaTeX** abre el **Taller**: el panel de tarjetas de la izquierda sigue visible y el editor ocupa el resto.
 
@@ -187,41 +211,41 @@ por tema, corregir erratas del temario y reescribir frases.
 
 | Síntoma | Qué hacer |
 |---|---|
-| «El servidor en marcha es una versión antigua» o un error `Unexpected token '<'` | Cierra la ventana de `iniciar.bat`, ábrela de nuevo y recarga la página |
+| «El servidor en marcha es una versión antigua» o un error `Unexpected token '<'` | Para el servidor (Ctrl+C), vuelve a ejecutar `bun run dev` y recarga la página |
 | La primera compilación tarda mucho | Está descargando paquetes LaTeX una sola vez; después se usa la caché local |
 | Compilar falla sin internet | Un paquete nuevo necesita descargarse una vez; los habituales ya están en la caché |
 | El botón PDF → Markdown da error | Abre antes un PDF en el visor: convierte el que esté abierto |
-| `py -3` abre una versión de Python distinta | Ejecuta `python setup.py` con el Python que quieras usar |
-| El puerto 8000 está ocupado | Cierra la otra instancia de la app (otra ventana de `iniciar.bat`) |
+| `py -3` abre una versión de Python distinta | Ejecuta `python backend/setup.py` con el Python que quieras usar |
+| El puerto 8000 o el 3100 está ocupado | Cierra la otra instancia de la app (otra terminal con `bun run dev`, o `scripts/Servidor.bat` para detener el servicio). Si ya hay un backend en el 8000, el script lo reutiliza |
+| La interfaz dice que no puede conectar con el servidor Python | El backend no está en marcha: revisa la terminal donde ejecutaste `bun run dev` (o `backend/servicio.log` si usas el servicio) |
 | Defender bloquea o borra archivos de `_extraido` | Es un falso positivo; la app lo gestiona. Puedes permitirlo en *Seguridad de Windows → Historial de protección* |
 
 La caché de paquetes LaTeX está en `%LOCALAPPDATA%\TectonicProject` (Windows) o `~/.cache/Tectonic` (Linux/macOS).
 
 ## Estructura del proyecto
 
-| Archivo | Para qué sirve |
+| Ruta | Para qué sirve |
 |---|---|
-| `servidor.py` | Servidor local (puerto 8000), API y archivos estáticos |
-| `extractor.py` | Extracción en segundo plano, en paralelo y sin repetir trabajo; estadísticas de texto |
-| `limpieza.py` | Convierte el texto del PDF en texto y Markdown limpios (filas, viñetas, código, fuentes rotas) |
-| `latex_api.py` | Markdown → LaTeX con el estilo de apuntes, compilación con Tectonic, PDF publicado |
-| `config.py` | Carpeta elegida y selector de carpetas del sistema |
-| `setup.py` | Instala PyMuPDF y Tectonic y precarga los paquetes LaTeX |
-| `index.html` | Interfaz principal: árbol de tarjetas, visores y avisos |
-| `lab.js`, `lab.css` | El Taller LaTeX (editor, compilación, menú Convertir) |
-| `ui.js` | Ventanas modales propias (sustituyen a `alert`, `confirm` y `prompt`) |
-| `iniciar.bat`, `iniciar.sh` | Arranque con instalación automática en la primera ejecución |
-
-No hay *build*: el frontend es HTML/CSS/JavaScript sin dependencias, salvo [`marked`](https://marked.js.org), que se
-carga desde internet para dibujar el Markdown en el Taller.
+| `app/`, `components/`, `lib/` | Interfaz Next.js: inicio con carpetas, árbol de tarjetas, visores, Taller LaTeX, diálogos |
+| `next.config.ts` | Reenvía `/api` y `/files` al backend |
+| `backend/servidor.py` | Servidor local (puerto 8000): API y archivos del temario (nada de código ni configuración) |
+| `backend/extractor.py` | Extracción en segundo plano, en paralelo y sin repetir trabajo; estadísticas de texto |
+| `backend/limpieza.py` | Convierte el texto del PDF en texto y Markdown limpios (filas, viñetas, código, fuentes rotas) |
+| `backend/latex_api.py` | Markdown → LaTeX con el estilo de apuntes, compilación con Tectonic, PDF publicado |
+| `backend/latex_queue.py` | Cola de compilación de LaTeX en segundo plano (uno, una carpeta o todos) |
+| `backend/config.py` | Carpeta elegida y selector de carpetas del sistema |
+| `backend/setup.py` | Instala PyMuPDF y Tectonic y precarga los paquetes LaTeX |
+| `scripts/run.mjs` | Lo que ejecutan `bun run dev` y `bun run start`: backend Python + interfaz, instalación inicial y cierre conjunto |
+| `scripts/Servidor.bat`, `scripts/servicio.ps1` | Servicio en segundo plano para Windows (doble clic para arrancar o detener) |
+| `legacy/` | Interfaz antigua (HTML/JS sueltos), conservada por si acaso |
 
 ## Privacidad y seguridad
 
 - El servidor escucha **solo en `127.0.0.1`**; no está pensado para exponerse a internet.
 - Solo puede leer y escribir **dentro de la carpeta que elegiste**; las rutas que salen de ella se rechazan.
 - Tus PDF y apuntes no salen del equipo. Lo único que se descarga de internet es: PyMuPDF (pip), Tectonic y sus
-  paquetes LaTeX (GitHub y el servidor de paquetes de Tectonic), y `marked` (CDN) para el Markdown del Taller.
-- `config.json`, `_herramientas/` y las carpetas `*_extraido/` están en `.gitignore`: tus datos no acaban en el repo.
+  paquetes LaTeX (GitHub y el servidor de paquetes de Tectonic), y las tipografías de Google Fonts (Inter y JetBrains Mono) que Next.js descarga al compilar.
+- `backend/config.json`, `backend/_herramientas/` y las carpetas `*_extraido/` están en `.gitignore`: tus datos no acaban en el repo.
 
 ## Licencia
 

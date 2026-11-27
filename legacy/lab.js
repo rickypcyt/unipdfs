@@ -132,6 +132,40 @@
     }
   }
 
+
+  // ---- página (diapositiva) recordada: el \diapo{N} del margen enlaza el .tex con el PDF, el texto y el Markdown ----
+  const pageKey = () => (cur && /_extraido\/texto\.tex$/i.test(cur) ? cur.replace(/_extraido\/texto\.tex$/i, '.pdf') : null);
+  const LINE_H = 14 * 1.55, PAD = 14;
+  let programmatic = 0;
+  function diapos() {
+    const out = [];
+    ed.value.split(/\r?\n/).forEach((ln, i) => {
+      const m = /\\diapo\{([^}]*)\}/.exec(ln);
+      const n = m && /\d+/.exec(m[1]);
+      if (n) out.push({ line: i, page: parseInt(n[0], 10) });
+    });
+    return out;
+  }
+  function jumpToPage() {
+    const key = pageKey(), mem = window.pageMemory;
+    if (!key || !mem) return;
+    const want = mem.get(key), list = diapos();
+    if (!list.length) return;
+    let t = list[0];
+    list.forEach((d) => { if (d.page <= want) t = d; });
+    programmatic = Date.now();
+    ed.scrollTop = Math.max(0, PAD + t.line * LINE_H - 8);
+  }
+  ed.addEventListener('scroll', () => {
+    const key = pageKey(), mem = window.pageMemory;
+    if (!key || !mem || Date.now() - programmatic < 250) return;
+    const top = (ed.scrollTop - PAD) / LINE_H, list = diapos();
+    if (!list.length) return;
+    let t = list[0];
+    list.forEach((d) => { if (d.line <= top + 1) t = d; });
+    mem.set(key, t.page);
+  });
+
   async function open(path) {
     if (dirty && !(await uiConfirm('Hay cambios sin guardar. ¿Descartarlos?', { title: 'Cambios sin guardar', okText: 'Descartar', danger: true }))) { $('labFiles').value = cur || ''; return; }
     const d = await api('/api/tex-read?path=' + encodeURIComponent(path));
@@ -141,6 +175,7 @@
     setName(); refreshCount();
     await refreshList(path);
     syncButtons();
+    jumpToPage();
     if (isMd()) { renderMd(); say('Listo', 'ok'); return; }
     // El PDF compilado se guarda junto al .tex: si existe y está al día se muestra sin recompilar.
     const pdf = path.replace(/\.tex$/i, '.pdf');

@@ -17,21 +17,53 @@ _PICKER = (
 )
 
 
+def _load():
+    try:
+        data = json.loads(CONFIG.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save(data):
+    CONFIG.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def root():
     """Devuelve la carpeta fuente o None si aún no se ha elegido / ya no existe."""
     try:
-        p = Path(json.loads(CONFIG.read_text(encoding="utf-8")).get("root", ""))
+        p = Path(_load().get("root", ""))
     except Exception:
         return None
     return p.resolve() if p.is_dir() else None
+
+
+def recent():
+    """Carpetas recordadas (la más reciente primero), con su nombre y si siguen existiendo."""
+    out = []
+    for s in _load().get("recent", []):
+        p = Path(s)
+        out.append({"path": str(p), "name": p.name or str(p), "exists": p.is_dir()})
+    return out
 
 
 def set_root(path):
     p = Path(path).resolve()
     if not p.is_dir():
         raise ValueError("La carpeta no existe")
-    CONFIG.write_text(json.dumps({"root": str(p)}, ensure_ascii=False), encoding="utf-8")
+    data = _load()
+    data["root"] = str(p)
+    # se recuerda para poder volver a ella sin buscarla otra vez (máx. 12)
+    data["recent"] = [str(p)] + [s for s in data.get("recent", []) if s != str(p)][:11]
+    _save(data)
     return p
+
+
+def forget(path):
+    """Quita una carpeta de la lista de recordadas (no borra nada del disco)."""
+    data = _load()
+    data["recent"] = [s for s in data.get("recent", []) if s != str(path)]
+    _save(data)
 
 
 def pick_folder():

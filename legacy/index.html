@@ -112,6 +112,8 @@
     }
 
     .source-row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .source-row[hidden] { display: none; }
+    .source-row select { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line, #d9dee7); border-radius: 8px; background: #fff; font-size: 12px; }
     .source-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--muted); font-size: 12px; }
     .source-row button { padding: 6px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; cursor: pointer; }
     .welcome { padding: 14px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); font-size: 13px; line-height: 1.5; }
@@ -285,6 +287,17 @@
       text-decoration: underline;
     }
 
+    .tabs { display: flex; align-items: flex-end; gap: 2px; padding: 6px 10px 0; background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0; }
+    .tabs[hidden] { display: none; }
+    .tab { display: flex; align-items: center; gap: 6px; max-width: 230px; padding: 7px 8px 7px 12px; border: 1px solid var(--border); border-bottom: 0; border-radius: 8px 8px 0 0; background: #eef1f5; color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap; user-select: none; }
+    .tab:hover { background: #fff; }
+    .tab.on { background: #fff; color: var(--text); font-weight: 700; box-shadow: 0 2px 0 #fff; position: relative; top: 1px; }
+    .tab .t-name { overflow: hidden; text-overflow: ellipsis; }
+    .tab .t-view { font-size: 11px; color: var(--accent); font-weight: 700; }
+    .tab .t-x { border: 0; background: transparent; color: inherit; font-size: 15px; line-height: 1; padding: 0 3px; border-radius: 4px; cursor: pointer; }
+    .tab .t-x:hover { background: #fee4e2; color: #b42318; }
+    .tab.gone { opacity: .55; }
+
     iframe {
       flex: 1;
       width: 100%;
@@ -330,16 +343,22 @@
     }
   </style>
   <link rel="stylesheet" href="lab.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
   <div class="app">
     <aside>
-      <h1>Apuntes</h1>
+      <h1>Apuntes <button type="button" id="goHome" class="home-btn" title="Volver a mis carpetas">⌂ Inicio</button></h1>
       <p class="subtitle">Todas tus asignaturas y su temario.</p>
       <p class="mode-notice" id="modeNotice" hidden></p>
       <div class="source-row">
         <span id="rootPath" title="Carpeta fuente">Sin carpeta</span>
         <button type="button" id="pickRoot">Elegir carpeta…</button>
+      </div>
+      <div class="source-row" id="rootsRow" hidden>
+        <select id="rootSelect" title="Carpetas recordadas: cambia de una a otra sin buscarlas"></select>
+        <button type="button" id="rootForget" title="Olvidar esta carpeta de la lista (no se borra nada)">✕</button>
       </div>
       <input class="search" id="search" type="search" placeholder="Buscar en todas las asignaturas...">
       <div class="tree-head">
@@ -364,6 +383,7 @@
         </div>
         <a id="openNew" href="#" target="_blank" rel="noopener">Abrir en pestaña nueva</a>
       </div>
+      <div class="tabs" id="tabs" hidden role="tablist"></div>
       <iframe name="pdfViewer" title="Visor de PDF"></iframe>
     </main>
   </div>
@@ -400,6 +420,44 @@
         if (!r.ok) uiAlert(r.error, 'No se pudo elegir la carpeta');
       } catch (e) { uiAlert(String(e)); }
       loadFiles();
+      refreshRoots();
+    });
+
+
+    // Carpetas recordadas: se puede cargar una y luego otra sin volver a buscarlas
+    const rootSelect = document.getElementById('rootSelect');
+    const rootsRow = document.getElementById('rootsRow');
+    function renderRoots(d) {
+      if (!d || !d.ok) return;
+      const list = d.recent || [];
+      rootsRow.hidden = list.length < 1;
+      rootSelect.innerHTML = '';
+      list.forEach((r) => {
+        const o = document.createElement('option');
+        o.value = r.path;
+        o.textContent = (r.exists ? '' : '⚠ ') + r.name;
+        o.title = r.path;
+        o.selected = r.path.toLowerCase() === (d.root || '').toLowerCase();
+        rootSelect.appendChild(o);
+      });
+    }
+    async function refreshRoots() {
+      if (!apiEnabled) return;
+      renderRoots(await fetch('/api/roots', { cache: 'no-store' }).then((x) => x.json()).catch(() => null));
+    }
+    rootSelect.addEventListener('change', async () => {
+      const r = await postJson('/api/root-set', { path: rootSelect.value });
+      if (!r.ok) { uiAlert(r.error, 'No se pudo cargar la carpeta'); return refreshRoots(); }
+      currentPath = null;
+      tabs = []; saveTabs(); renderTabs();   // las pestañas pertenecen a la carpeta cargada
+      if (viewer) viewer.src = 'about:blank';
+      renderRoots(r);
+      loadFiles();
+    });
+    document.getElementById('rootForget').addEventListener('click', async () => {
+      const path = rootSelect.value;
+      if (!path || !(await uiConfirm('¿Quitar esta carpeta de la lista? No se borra nada del disco.', { title: 'Olvidar carpeta', okText: 'Olvidar' }))) return;
+      renderRoots(await postJson('/api/root-forget', { path }));
     });
 
     let folders = [];
@@ -422,13 +480,10 @@
       const r = await fetch('/api/latex-pdfs', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
       if (!r || !r.ok) return uiAlert('No se pudo consultar el servidor.', 'ZIP de LaTeX');
       if (!r.count) return uiAlert('Todavía no hay PDF generados desde LaTeX. Abre el LaTeX de un PDF (botón LaTeX de su tarjeta) para compilarlo y vuelve a intentarlo.', 'ZIP de LaTeX');
-      const link = document.createElement('a');
-      link.href = '/api/zip-latex';
-      link.download = '';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      showToast(`Descargando ${r.count} PDF de LaTeX…`);
+      showToast(`Creando el ZIP con ${r.count} PDF…`);
+      const z = await fetch('/api/zip-latex?save=1', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+      if (!z || !z.ok) return uiAlert((z && z.error) || 'No se pudo crear el ZIP.', 'ZIP de LaTeX');
+      showToast(`ZIP guardado en tu carpeta: ${z.name}`);
     });
 
     document.getElementById('collapseAll').addEventListener('click', () => {
@@ -447,8 +502,30 @@
       try { return JSON.parse(localStorage.getItem('collapsed') || '[]'); } catch (e) { return []; }
     })());
 
-    function pdfUrl(path) {
-      return '/files/' + path.split('/').map(encodeURIComponent).join('/') + '#page=1';
+    // Página (diapositiva) en la que estás en cada PDF. Se comparte entre PDF, Texto, Markdown y LaTeX
+    // para que al cambiar de vista te quedes en el mismo sitio. Se guarda en localStorage.
+    const pageMemory = (() => {
+      let map = {};
+      try { map = JSON.parse(localStorage.getItem('pagepos') || '{}'); } catch (e) { map = {}; }
+      return {
+        get: (path) => (path && map[path]) || 1,
+        set: (path, n) => {
+          n = parseInt(n, 10);
+          if (!path || !(n > 0) || map[path] === n) return;
+          map[path] = n;
+          try { localStorage.setItem('pagepos', JSON.stringify(map)); } catch (e) { /* sin almacenamiento */ }
+        },
+        move: (from, to) => { if (map[from]) { map[to] = map[from]; delete map[from]; try { localStorage.setItem('pagepos', JSON.stringify(map)); } catch (e) {} } },
+      };
+    })();
+    window.pageMemory = pageMemory;
+    // Las vistas Texto y Markdown (iframe) avisan de la página que tienen arriba
+    window.addEventListener('message', (e) => {
+      if (e.origin === location.origin && e.data && e.data.pdf2latexPage && currentPath) pageMemory.set(currentPath, e.data.pdf2latexPage);
+    });
+
+    function pdfUrl(path, page) {
+      return '/files/' + path.split('/').map(encodeURIComponent).join('/') + '#page=' + (page || pageMemory.get(path));
     }
 
     function prettyName(name) {
@@ -530,12 +607,67 @@
       return root;
     }
 
+
+    // ---- Pestañas: cada archivo que abres queda como una pestaña sobre el visor ----
+    const tabsEl = document.getElementById('tabs');
+    const VIEW_LABEL = { pdf: 'PDF', txt: 'Texto', md: 'MD', tex: 'LaTeX', latexpdf: 'PDF LaTeX' };
+    let tabs = [];
+    try { tabs = JSON.parse(localStorage.getItem('tabs') || '[]').filter((t) => t && t.path && t.name); } catch (e) { tabs = []; }
+    function saveTabs() { try { localStorage.setItem('tabs', JSON.stringify(tabs)); } catch (e) {} }
+    function findItem(path) { return [...document.querySelectorAll('.pdf-item')].find((i) => i.dataset.path === path); }
+    function noteTab(file, view) {
+      let t = tabs.find((x) => x.path === file.path);
+      if (!t) { t = { path: file.path, name: file.name, view }; tabs.push(t); }
+      t.view = view; t.name = file.name;
+      saveTabs(); renderTabs();
+    }
+    function renderTabs() {
+      tabsEl.hidden = tabs.length === 0;
+      tabsEl.innerHTML = '';
+      tabs.forEach((t) => {
+        const el = document.createElement('div');
+        el.className = 'tab' + (t.path === currentPath ? ' on' : '') + (findItem(t.path) ? '' : ' gone');
+        el.setAttribute('role', 'tab');
+        el.title = t.path;
+        const name = document.createElement('span'); name.className = 't-name'; name.textContent = prettyName(t.name);
+        const view = document.createElement('span'); view.className = 't-view'; view.textContent = VIEW_LABEL[t.view] || '';
+        const x = document.createElement('button'); x.type = 'button'; x.className = 't-x'; x.textContent = '×'; x.title = 'Cerrar pestaña';
+        x.addEventListener('click', (e) => { e.stopPropagation(); closeTab(t.path); });
+        el.append(name, view, x);
+        el.addEventListener('click', () => activateTab(t));
+        el.addEventListener('auxclick', (e) => { if (e.button === 1) closeTab(t.path); });
+        tabsEl.appendChild(el);
+      });
+    }
+    function activateTab(t) {
+      const item = findItem(t.path);
+      if (!item || !item._file) return uiAlert('Este archivo no está en la carpeta cargada ahora.', 'Pestaña');
+      openView(item._file, item, t.view === 'latexpdf' && !item._file.latexPdf ? 'pdf' : t.view);
+    }
+    function closeTab(path) {
+      const i = tabs.findIndex((x) => x.path === path);
+      if (i < 0) return;
+      tabs.splice(i, 1);
+      saveTabs();
+      if (path === currentPath) {
+        const next = tabs[Math.min(i, tabs.length - 1)];
+        if (next) return activateTab(next);
+        currentPath = null;
+        if (window.closeLab) window.closeLab();
+        viewer.src = 'about:blank';
+        currentFile.textContent = 'Selecciona un PDF de la lista';
+        document.querySelectorAll('.pdf-item.active').forEach((e) => e.classList.remove('active'));
+      }
+      renderTabs();
+    }
+
     function setActive(item, file) {
       document.querySelectorAll('.pdf-item').forEach((entry) => entry.classList.remove('active'));
       item.classList.add('active');
       currentPath = file.path;
       currentFile.textContent = file.name;
       openNew.href = pdfUrl(file.path);
+      renderTabs();
     }
 
     function renameFile(file, item) {
@@ -569,6 +701,8 @@
           const data = await postJson('/api/rename', { path: file.path, newName: nextName });
           if (!data.ok) throw new Error(data.error || 'No se pudo renombrar');
           if (currentPath === file.path) {
+            pageMemory.move(currentPath, data.path);
+            tabs = tabs.filter((t) => t.path !== currentPath); saveTabs();
             currentPath = data.path;
             currentFile.textContent = data.name;
             openNew.href = pdfUrl(data.path);
@@ -625,7 +759,7 @@
         uiAlert('Para ver la extracción abre la página con iniciar.bat y entra por http://localhost:8000.');
         return;
       }
-      const url = '/api/preview?path=' + encodeURIComponent(file.path);
+      const url = '/api/preview?path=' + encodeURIComponent(file.path) + '&page=' + pageMemory.get(file.path);
       setActive(item, file);
       if (viewer) viewer.src = url;
       currentFile.textContent = file.name + ' · texto e imágenes';
@@ -657,6 +791,7 @@
       }
       if (view !== 'tex' && window.closeLab) window.closeLab(); // el Taller tapa el visor: se cierra
       setActive(item, file);
+      noteTab(file, view);
       item.querySelectorAll('.card-views button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
       if (view === 'latexpdf' && !file.latexPdf) return;
       const labels = { pdf: '', txt: ' · texto', md: ' · Markdown', tex: ' · LaTeX', latexpdf: ' · PDF LaTeX' };
@@ -674,13 +809,13 @@
         return;
       }
       if (view === 'md') {
-        const url = '/api/preview?path=' + encodeURIComponent(file.path);
+        const url = '/api/preview?path=' + encodeURIComponent(file.path) + '&page=' + pageMemory.get(file.path);
         viewer.src = url;
         openNew.href = url;
         return;
       }
       if (view === 'txt') {
-        const url = '/api/view?kind=txt&path=' + encodeURIComponent(file.path);
+        const url = '/api/view?kind=txt&path=' + encodeURIComponent(file.path) + '&page=' + pageMemory.get(file.path);
         viewer.src = url;
         openNew.href = url;
         return;
@@ -751,6 +886,8 @@
       const generated = !!file.generated;
       const item = document.createElement('article');
       item.className = 'pdf-item' + (file.path === currentPath ? ' active' : '');
+      item.dataset.path = file.path;
+      item._file = file;
       item.dataset.search = [file.name, prettyName(file.name), file.folder].join(' ').toLowerCase();
 
       const top = document.createElement('div');
@@ -861,6 +998,7 @@
       }
       renderNode(buildTree(attachLatexPdfs(files), folders), pdfList);
       applyFilter();
+      renderTabs();
     }
 
     function applyFilter() {
@@ -939,6 +1077,7 @@
     })();
 
     loadFiles();
+    refreshRoots();
 
     // Detecta cambios hechos fuera de la app (Explorador de Windows, etc.)
     let lastSig = null;
@@ -1043,7 +1182,99 @@
     })();
     document.addEventListener('visibilitychange', watchFolder);
   </script>
+  <div class="home" id="home" hidden>
+    <div class="home-inner">
+      <h2>Mis carpetas</h2>
+      <p class="home-sub">Elige una carpeta para entrar a sus asignaturas.</p>
+      <div class="home-grid" id="homeGrid"></div>
+    </div>
+  </div>
+  <style>
+    .home { position: fixed; inset: 0; z-index: 100; background: var(--bg); overflow-y: auto; }
+    .home[hidden] { display: none; }
+    .home-inner { max-width: 960px; margin: 0 auto; padding: 48px 24px; }
+    .home h2 { margin: 0 0 6px; font-size: 28px; }
+    .home-sub { margin: 0 0 28px; color: var(--muted); }
+    .home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+    .home-card { position: relative; padding: 20px; min-height: 120px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); text-align: left; cursor: pointer; font: inherit; color: var(--text); display: flex; flex-direction: column; gap: 6px; transition: border-color .12s, box-shadow .12s, transform .12s; }
+    .home-card:hover { border-color: var(--accent); box-shadow: 0 6px 18px rgba(21, 94, 239, .12); transform: translateY(-2px); }
+    .home-card .hc-icon { font-size: 26px; }
+    .home-card .hc-name { font-size: 17px; font-weight: 700; word-break: break-word; }
+    .home-card .hc-path { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+    .home-card.missing { opacity: .6; }
+    .home-card.current { border-color: var(--accent); background: var(--accent-soft); }
+    .home-card.add { align-items: center; justify-content: center; border-style: dashed; color: var(--accent); font-weight: 700; }
+    .home-card .hc-x { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+    .home-card .hc-x:hover { background: #fee4e2; color: #b42318; }
+    .home-btn { margin-left: 8px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--accent); font-size: 12px; font-weight: 700; cursor: pointer; vertical-align: middle; }
+  </style>
   <script src="ui.js"></script>
   <script src="lab.js"></script>
+  <script>
+    (function () {
+      const home = document.getElementById('home');
+      const grid = document.getElementById('homeGrid');
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+      async function enterFolder(path) {
+        const r = await postJson('/api/root-set', { path });
+        if (!r.ok) { uiAlert(r.error, 'No se pudo abrir la carpeta'); return showHome(); }
+        currentPath = null;
+        tabs = []; saveTabs(); renderTabs();
+        if (viewer) viewer.src = 'about:blank';
+        renderRoots(r);
+        loadFiles();
+        home.hidden = true;
+      }
+
+      async function showHome() {
+        const d = await fetch('/api/roots', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+        const list = (d && d.recent) || [];
+        const cur = ((d && d.root) || '').toLowerCase();
+        grid.innerHTML = '';
+        list.forEach((r) => {
+          const card = document.createElement('div');
+          card.className = 'home-card' + (r.exists ? '' : ' missing') + (r.path.toLowerCase() === cur ? ' current' : '');
+          card.tabIndex = 0;
+          card.setAttribute('role', 'button');
+          card.title = r.path;
+          card.innerHTML = '<span class="hc-icon">' + (r.exists ? '📁' : '⚠️') + '</span><span class="hc-name">' + esc(r.name) +
+            '</span><span class="hc-path">' + esc(r.path) + '</span><button type="button" class="hc-x" title="Olvidar esta carpeta (no se borra nada)">✕</button>';
+          const open = () => r.exists ? enterFolder(r.path) : uiAlert('La carpeta ya no existe en el disco.');
+          card.addEventListener('click', open);
+          card.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+          card.querySelector('.hc-x').addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!(await uiConfirm('¿Quitar esta carpeta de la lista? No se borra nada del disco.', { title: 'Olvidar carpeta', okText: 'Olvidar' }))) return;
+            await postJson('/api/root-forget', { path: r.path });
+            showHome();
+          });
+          grid.appendChild(card);
+        });
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'home-card add';
+        add.textContent = '＋ Añadir carpeta…';
+        add.addEventListener('click', async () => {
+          add.textContent = 'Eligiendo carpeta…';
+          const r = await postJson('/api/pick-folder');
+          if (r && r.ok && r.chosen) {
+            currentPath = null; tabs = []; saveTabs(); renderTabs();
+            if (viewer) viewer.src = 'about:blank';
+            loadFiles(); refreshRoots();
+            home.hidden = true;
+          } else {
+            if (r && !r.ok) uiAlert(r.error, 'No se pudo elegir la carpeta');
+            showHome();
+          }
+        });
+        grid.appendChild(add);
+        home.hidden = false;
+      }
+
+      document.getElementById('goHome').addEventListener('click', showHome);
+      if (location.protocol.startsWith('http')) showHome();
+    })();
+  </script>
 </body>
 </html>
