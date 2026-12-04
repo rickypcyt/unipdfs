@@ -18,7 +18,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { safeGet, safePost } from "@/lib/api";
+import { filesUrl, safeGet, safePost } from "@/lib/api";
 import { pageMemory, readJson, writeJson } from "@/lib/storage";
 import { useDialogs } from "./Dialogs";
 
@@ -51,7 +51,7 @@ const LINE_H = 14 * 1.55;
 const PAD = 14;
 const isTexExtract = (p: string | null) => !!p && /_extraido\/texto\.tex$/i.test(p);
 const pdfSrc = (p: string, m?: number) =>
-  "/files/" + p.split("/").map(encodeURIComponent).join("/") + "?v=" + (m || Date.now()) + "#view=FitH";
+  filesUrl(p) + "?v=" + (m || Date.now()) + "#view=FitH";
 
 const btn =
   "inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-panel px-3.5 text-[13px] font-semibold whitespace-nowrap shadow-card transition hover:border-accent hover:bg-accent-soft hover:text-accent disabled:pointer-events-none disabled:opacity-45";

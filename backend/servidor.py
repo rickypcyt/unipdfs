@@ -129,7 +129,7 @@ PAGE_JS = r"""<script>
   function report() {
     ticking = false;
     var c = current();
-    if (c && c._n !== last) { last = c._n; parent.postMessage({ pdf2latexPage: c._n }, location.origin); }
+    if (c && c._n !== last) { last = c._n; parent.postMessage({ pdf2latexPage: c._n }, '*'); }
   }
   addEventListener('scroll', function () {
     if (!user) return;
@@ -257,7 +257,28 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         # Sin caché: así cada cambio de la app se ve al recargar, sin Ctrl+F5.
         self.send_header("Cache-Control", "no-cache, must-revalidate")
+        # CORS: solo la interfaz local y los orígenes autorizados (p. ej. la web en Vercel) pueden leer la API
+        origin = self.headers.get("Origin")
+        if origin and origin in config.allowed_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         super().end_headers()
+
+    def do_OPTIONS(self):
+        # Preflight de CORS (POST con JSON) y de acceso a la red local de Chrome
+        origin = self.headers.get("Origin")
+        if not origin or origin not in config.allowed_origins():
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _html(self, page):
         body = page.encode("utf-8")

@@ -1,5 +1,6 @@
 """Carpeta fuente elegida por el usuario (contiene las asignaturas; cada una, su temario)."""
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,17 @@ _PICKER = (
     "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
     "print(filedialog.askdirectory(title='Elige la carpeta que contiene tus asignaturas', mustexist=True))\n"
 )
+
+
+# Orígenes que pueden usar la API desde el navegador (CORS). La interfaz local siempre;
+# la web publicada (Vercel) se añade con scripts/protocolo.ps1 -Origin https://... o APUNTES_ORIGINS.
+_LOCAL_ORIGINS = {"http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000", "http://127.0.0.1:3000"}
+
+
+def allowed_origins():
+    extra = {o.strip().rstrip("/") for o in os.environ.get("APUNTES_ORIGINS", "").split(",") if o.strip()}
+    saved = {str(o).rstrip("/") for o in _load().get("origins", []) if o}
+    return _LOCAL_ORIGINS | extra | saved
 
 
 def _load():

@@ -1,6 +1,7 @@
 // Arranca TODO con un solo comando: el backend Python (API) y la interfaz Next.js.
 //   bun run dev     -> desarrollo (recarga en caliente)
 //   bun run start   -> producción (compila la interfaz si hace falta)
+//   node scripts/run.mjs backend -> solo el backend (lo usa el botón «Arrancar backend» de la web en Vercel)
 //
 // Variables opcionales: APUNTES_PORT (backend, 8000), APUNTES_WEB_PORT (interfaz, 3100),
 // APUNTES_LATEX_WORKERS (compilaciones LaTeX a la vez, 1).
@@ -13,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BACKEND = path.join(ROOT, "backend");
-const mode = process.argv[2] === "start" ? "start" : "dev";
+const mode = ["start", "backend"].includes(process.argv[2]) ? process.argv[2] : "dev";
 const API_PORT = Number(process.env.APUNTES_PORT || 8000);
 const WEB_PORT = Number(process.env.APUNTES_WEB_PORT || 3100);
 const isWin = process.platform === "win32";
@@ -123,6 +124,15 @@ process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 process.on("exit", () => { if (!stopping) children.forEach(killTree); });
 
-await startBackend();
-log("apuntes", `interfaz en http://localhost:${WEB_PORT}  ·  API en http://localhost:${API_PORT}`);
-startWeb();
+if (mode === "backend") {
+  if (await portOpen(API_PORT)) {
+    log("backend", `ya está en marcha en http://127.0.0.1:${API_PORT}. Puedes cerrar esta ventana.`);
+    process.exit(0);
+  }
+  await startBackend();
+  log("backend", `listo en http://127.0.0.1:${API_PORT}. Vuelve a la web; cierra esta ventana (o Ctrl+C) para detenerlo.`);
+} else {
+  await startBackend();
+  log("apuntes", `interfaz en http://localhost:${WEB_PORT}  ·  API en http://localhost:${API_PORT}`);
+  startWeb();
+}

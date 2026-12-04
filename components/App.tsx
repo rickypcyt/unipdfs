@@ -1,8 +1,8 @@
 "use client";
 
-import { ExternalLink, FlaskConical, FileText, PanelLeft, X } from "lucide-react";
+import { ExternalLink, FlaskConical, FileText, PanelLeft, Power, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { filesUrl, getJson, safeGet, safePost } from "@/lib/api";
+import { apiOrigin, apiUrl, filesUrl, getJson, LAUNCH_URL, safeGet, safePost } from "@/lib/api";
 import { extractionDir, prettyName } from "@/lib/tree";
 import { pageMemory, readJson, removeKey, writeJson } from "@/lib/storage";
 import type {
@@ -75,7 +75,7 @@ export default function App() {
   // ---------- datos del servidor ----------
   const loadFiles = useCallback(async () => {
     try {
-      const res = await fetch("/api/files", { cache: "no-store" });
+      const res = await fetch(apiUrl("/api/files"), { cache: "no-store" });
       if (!res.ok) throw new Error("API no disponible");
       const d = (await res.json()) as FilesResponse;
       setFiles(d.files || []);
@@ -86,7 +86,7 @@ export default function App() {
       setNotice("");
     } catch {
       setApiOk(false);
-      setNotice("No se puede conectar con el servidor Python. Arranca la app con bun run dev y recarga la página.");
+      setNotice("No se puede conectar con el servidor Python. Pulsa «Arrancar backend» (o ejecuta bun run dev).");
     }
   }, []);
 
@@ -97,6 +97,14 @@ export default function App() {
   }, []);
 
   useEffect(() => { loadFiles(); refreshRoots(); }, [loadFiles, refreshRoots]);
+
+  // Sin backend: se reintenta solo, así al pulsar «Arrancar backend» la app se conecta sin recargar
+  const [launching, setLaunching] = useState(false);
+  useEffect(() => {
+    if (apiOk) { setLaunching(false); return; }
+    const id = setInterval(() => { loadFiles(); refreshRoots(); }, 2000);
+    return () => clearInterval(id);
+  }, [apiOk, loadFiles, refreshRoots]);
 
   // Cambios hechos fuera de la app (Explorador de Windows, etc.)
   const lastSig = useRef<string | null>(null);
@@ -163,7 +171,7 @@ export default function App() {
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       const c = currentRef.current;
-      if (e.origin === location.origin && e.data && e.data.pdf2latexPage && c) pageMemory.set(c.path, e.data.pdf2latexPage);
+      if (e.origin === apiOrigin() && e.data && e.data.pdf2latexPage && c) pageMemory.set(c.path, e.data.pdf2latexPage);
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
@@ -242,11 +250,11 @@ export default function App() {
       return setView(file, view, u);
     }
     if (view === "md") {
-      const u = "/api/preview?path=" + encodeURIComponent(file.path) + "&page=" + page;
+      const u = apiUrl("/api/preview?path=" + encodeURIComponent(file.path) + "&page=" + page);
       return setView(file, view, u);
     }
     if (view === "txt") {
-      const u = "/api/view?kind=txt&path=" + encodeURIComponent(file.path) + "&page=" + page;
+      const u = apiUrl("/api/view?kind=txt&path=" + encodeURIComponent(file.path) + "&page=" + page);
       return setView(file, view, u);
     }
     // LaTeX: se abre en el Taller para editarlo y compilarlo
@@ -479,6 +487,22 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden md:flex-row" style={{ cursor: resizing ? "col-resize" : undefined, userSelect: resizing ? "none" : undefined }}>
+      {!apiOk && (
+        <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-300/60 bg-panel px-4 py-3 text-[13px] shadow-lg">
+          <span className="text-warn">
+            {launching ? "Arrancando el backend… (la primera vez puede tardar unos minutos)" : "El backend Python no está en marcha."}
+          </span>
+          <a
+            href={LAUNCH_URL}
+            onClick={() => setLaunching(true)}
+            title="Abre una terminal con el backend en este PC (requiere haber ejecutado scripts/protocolo.ps1 una vez)"
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-accent bg-accent px-3.5 font-semibold whitespace-nowrap text-white shadow-md shadow-accent/30 transition hover:bg-accent-hover dark:text-slate-900"
+          >
+            <Power className="size-4" /> Arrancar backend
+          </a>
+        </div>
+      )}
+
       {home && (
         <Home recent={recent} current={root} busy={picking} onEnter={enterFolder} onForget={forgetFolder} onAdd={addFolder} />
       )}
